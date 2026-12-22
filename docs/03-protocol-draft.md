@@ -39,3 +39,12 @@ All integers big-endian. One byte-stream (TCP) carrying length-prefixed frames. 
 - Parser rejects: bad magic, unknown version, length > cap, non-monotonic sequence jumps beyond window, truncated payloads.
 - On disconnect: phone keeps capturing 10 s (extension alive) and retries; PC shows "Reconnecting…"; after reconnect a keyframe is forced.
 - Backpressure: if send queue > 2 frames, drop non-key frames and report `dropped`.
+
+
+## v1 decisions fixed during Milestone 2 (implemented in `protocol/`, tested by `protocol/tests`)
+- Video payload is **Annex B** (start codes). The iPhone extension must convert VideoToolbox's AVCC output to Annex B and include SPS/PPS(/VPS) in-band before every keyframe.
+- Every access unit starts with an **AUD NAL** (also used by the test generator to split units).
+- Sequence numbers are **per message type**, start anywhere, must strictly increase, max jump 2^20; violations are a protocol error (connection dropped).
+- Layouts (big-endian): HELLO = role u8, protoMin u16, protoMax u16, codecMask u8, maxW u16, maxH u16, maxFps u8, nameLen u8, name. HELLO_ACK = version u8, codec u8, w u16, h u16, fps u8, bitrateKbps u32. VIDEO_CONFIG = codec u8, w u16, h u16, fps u8, rotation u8 (0-3), psLen u16, Annex B parameter sets. VIDEO_FRAME = capturePts u64, sendTime u64, keyframe u8, access unit. PING = t1 u64. PONG = t1,t2,t3 u64. BYE = code u16, utf-8 message.
+- Either side may listen (USB: phone listens, PC connects via usbmuxd; LAN: either).
+- Not yet implemented: AUTH, AUDIO_*, STATS, SET_QUALITY, ORIENTATION, REQUEST_KEYFRAME handling (sender ignores it for file sources).
