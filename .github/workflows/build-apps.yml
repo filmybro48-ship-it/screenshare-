@@ -43,9 +43,13 @@ jobs:
     runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
-      - run: brew install xcodegen
+      - name: Get XcodeGen (prebuilt)
+        run: |
+          curl -fsSL -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.43.0/xcodegen.zip
+          unzip -q xcodegen.zip -d xg
+          chmod +x xg/xcodegen/bin/xcodegen
       - name: Generate project
-        run: cd ios && xcodegen generate
+        run: cd ios && ../xg/xcodegen/bin/xcodegen generate --spec project.yml
       - name: Build (unsigned)
         run: |
           cd ios
