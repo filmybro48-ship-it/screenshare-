@@ -1,0 +1,78 @@
+name: build-apps
+on:
+  push:
+    branches: [release-v0.1]
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download FFmpeg (LGPL shared, dev package)
+        shell: pwsh
+        run: |
+          $urls = @(
+            'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n7.1-latest-win64-lgpl-shared-7.1.zip',
+            'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-lgpl-shared.zip')
+          foreach ($u in $urls) { try { Invoke-WebRequest $u -OutFile ff.zip -ErrorAction Stop; Write-Host "got $u"; break } catch { Write-Host "failed $u" } }
+          Expand-Archive ff.zip -DestinationPath ff
+          $root = (Get-ChildItem ff -Directory | Select-Object -First 1).FullName
+          echo "FFROOT=$root" >> $env:GITHUB_ENV
+      - name: Build protocol tests
+        run: cmake -S protocol -B pbuild && cmake --build pbuild --config Release && ./pbuild/Release/test_protocol.exe
+      - name: Build receiver
+        run: |
+          cmake -S windows/receiver -B wbuild -DFFMPEG_DIR="$env:FFROOT"
+          cmake --build wbuild --config Release
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/ScreenShareReceiver | Out-Null
+          Copy-Item wbuild/Release/ScreenShareReceiver.exe dist/ScreenShareReceiver/
+          foreach ($p in 'avcodec','avutil','swscale','swresample') { Copy-Item "$env:FFROOT/bin/$p-*.dll" dist/ScreenShareReceiver/ }
+          Copy-Item windows/README.txt dist/ScreenShareReceiver/
+          Compress-Archive dist/ScreenShareReceiver/* ScreenShareReceiver-windows-x64.zip
+          Get-ChildItem dist/ScreenShareReceiver
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: ScreenShareReceiver-windows-x64.zip }
+
+  ios:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - name: Generate project
+        run: cd ios && xcodegen generate
+      - name: Build (unsigned)
+        run: |
+          cd ios
+          xcodebuild -project ScreenShare.xcodeproj -scheme ScreenShare -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: Package IPA
+        run: |
+          cd ios
+          rm -rf Payload && mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/ScreenShare.app Payload/
+          ls Payload/ScreenShare.app/PlugIns
+          zip -qry ScreenShare-unsigned.ipa Payload
+          ls -l ScreenShare-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with: { name: ios, path: ios/ScreenShare-unsigned.ipa }
+
+  release:
+    needs: [windows, ios]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+      - name: Publish release
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          tag="build-${{ github.run_number }}"
+          gh release create "$tag" --repo "${{ github.repository }}" --target "${{ github.sha }}" --prerelease \
+            --title "ScreenShare build ${{ github.run_number }} (untested alpha)" \
+            --notes "Alpha. Wi-Fi/LAN only. NOT yet tested on a real iPhone/PC by the author. The IPA is UNSIGNED: sign/install it with Sideloadly or AltStore using your Apple ID." \
+            windows/ScreenShareReceiver-windows-x64.zip ios/ScreenShare-unsigned.ipa
